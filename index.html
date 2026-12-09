@@ -1,251 +1,505 @@
 ﻿<!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0f172a" />
-  <link rel="manifest" href="./manifest.json" />
-  <title>LancarDrive — Rute & Info Jalan</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
-    body { display: flex; flex-direction: column; height: 100dvh; }
-    #panel { padding: 10px; background: #0f172a; color: #fff; display: grid; gap: 8px; z-index: 1000; position: relative; touch-action: manipulation; }
-    .row { display: flex; gap: 6px; flex-wrap: wrap; }
-    input, select { flex: 1; min-width: 130px; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 13px; } touch-action: manipulation; -webkit-user-select: text; user-select: text;
-    button { padding: 8px 12px; border-radius: 6px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; }
-    button.alt { background: #334155; }
-    button.warn { background: #dc2626; }
-    #info { font-size: 12px; color: #93c5fd; }
-    #map { flex: 1; width: 100%; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="theme-color" content="#0f172a" />
+<link rel="manifest" href="./manifest.json" />
+<title>LancarDrive — Rute & Info Jalan</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+body { display: flex; flex-direction: column; height: 100dvh; background: #0f172a; color: #fff; }
+#panel { padding: 10px; background: #0f172a; display: grid; gap: 8px; z-index: 1000; position: relative; touch-action: manipulation; border-bottom: 1px solid #1e293b; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; position: relative; }
+.input-wrap { flex: 1; min-width: 160px; position: relative; }
+input, select { width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 13px; touch-action: manipulation; -webkit-user-select: text; user-select: text; }
+button { padding: 8px 12px; border-radius: 6px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; touch-action: manipulation; }
+button.alt { background: #334155; }
+button.warn { background: #dc2626; }
+button.nav-active { background: #16a34a; }
+.suggestions { position: absolute; top: 100%; left: 0; right: 0; background: #1e293b; border: 1px solid #475569; border-radius: 6px; margin-top: 2px; max-height: 190px; overflow-y: auto; z-index: 2000; display: none; box-shadow: 0 8px 20px rgba(0,0,0,0.45); }
+.suggestion-item { padding: 8px 10px; font-size: 12px; border-bottom: 1px solid #334155; cursor: pointer; line-height: 1.35; }
+.suggestion-item:last-child { border-bottom: none; }
+.suggestion-item:hover { background: #2563eb; }
+#navBanner { display: none; background: #14532d; border: 1px solid #22c55e; border-radius: 6px; padding: 8px 10px; font-size: 12px; }
+#stepsBox { max-height: 110px; overflow-y: auto; background: #1e293b; border-radius: 6px; padding: 6px 8px; font-size: 12px; display: none; }
+.step-row { padding: 4px 0; border-bottom: 1px solid #334155; }
+.step-row:last-child { border-bottom: none; }
+#info { font-size: 12px; color: #93c5fd; }
+#mapWrap { flex: 1; position: relative; width: 100%; min-height: 220px; }
+#map, #gmap { position: absolute; inset: 0; width: 100%; height: 100%; }
+#gmap { display: none; }
+</style>
 </head>
 <body>
-  <div id="panel">
-    <div class="row">
-      <input id="start" type="text" list="placeSuggestions" autocomplete="off" placeholder="Ketik nama tempat asal (misal: Tugu Yogyakarta)" value="" />
-      <button id="btnGps" class="alt" type="button">GPS</button>
-      <button id="btnPick" class="alt" type="button">Pilih di Peta</button>
-    </div>
-    <div class="row">
-      <input id="dest" type="text" list="placeSuggestions" autocomplete="off" placeholder="Ketik nama tempat tujuan (misal: Terminal Giwangan)" value="" />
-      <button id="btnRoute" type="button">Cari Rute Aman</button>
-    </div>
-    <div class="row">
-      <select id="kondisi">
-        <option value="Macet">Lapor: Macet</option>
-        <option value="Banjir">Lapor: Banjir</option>
-        <option value="Perbaikan Jalan">Lapor: Perbaikan Jalan</option>
-        <option value="Kecelakaan">Lapor: Kecelakaan</option>
-      </select>
-      <button id="btnLapor" class="warn" type="button">Kirim Titik Kondisi</button>
-      <button id="btnSync" class="alt" type="button">Muat Ulang Info</button>
-    </div>
-    <div id="info">Siap digunakan.</div>
+<div id="panel">
+<div class="row">
+  <div class="input-wrap">
+    <input id="start" type="text" autocomplete="off" placeholder="Ketik nama tempat asal (misal: Tugu Yogyakarta)" />
+    <div id="startSuggestions" class="suggestions"></div>
   </div>
-  <datalist id="placeSuggestions">
-<option value="Tugu Yogyakarta"></option>
-<option value="Stasiun Tugu Yogyakarta"></option>
-<option value="Malioboro Yogyakarta"></option>
-<option value="Terminal Giwangan Yogyakarta"></option>
-<option value="Candi Prambanan"></option>
-<option value="Bandara YIA"></option>
-</datalist>
+  <button id="btnGps" class="alt" type="button">GPS</button>
+  <button id="btnPick" class="alt" type="button">Pilih di Peta</button>
+</div>
+
+<div class="row">
+  <div class="input-wrap">
+    <input id="dest" type="text" autocomplete="off" placeholder="Ketik nama tempat tujuan (misal: Terminal Giwangan)" />
+    <div id="destSuggestions" class="suggestions"></div>
+  </div>
+  <button id="btnRoute" type="button">Cari Rute</button>
+  <button id="btnNav" class="nav-active" type="button">Mulai Navigasi</button>
+  <button id="btnOpenGmaps" class="alt" type="button">Buka Google Maps</button>
+</div>
+
+<div id="navBanner"></div>
+<div id="stepsBox"></div>
+
+<div class="row">
+  <select id="kondisi">
+    <option value="Macet">Lapor: Macet</option>
+    <option value="Banjir">Lapor: Banjir</option>
+    <option value="Perbaikan Jalan">Lapor: Perbaikan Jalan</option>
+    <option value="Kecelakaan">Lapor: Kecelakaan</option>
+  </select>
+  <button id="btnLapor" class="warn" type="button">Kirim Titik Kondisi</button>
+  <button id="btnSync" class="alt" type="button">Muat Ulang Info</button>
+</div>
+<div id="info">Ketik nama tempat asal dan tujuan untuk memilih lokasi.</div>
+</div>
+
+<div id="mapWrap">
 <div id="map"></div>
+<div id="gmap"></div>
+</div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script>
-    const FIREBASE_DB_URL = 'GANTI_DENGAN_URL_FIREBASE_ANDA';
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const GOOGLE_MAPS_API_KEY = 'GANTI_DENGAN_GOOGLE_MAPS_API_KEY';
+const FIREBASE_DB_URL = 'GANTI_DENGAN_URL_FIREBASE_ANDA';
 
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./service-worker.js').catch(() => {});
-    }
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+}
 
-    const map = L.map('map').setView([-7.7956, 110.3695], 12);
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; OpenStreetMap'
-    }).addTo(map);
+const map = L.map('map').setView([-7.7956, 110.3695], 12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap'
+}).addTo(map);
 
-    const startEl = document.getElementById('start');
-    const destEl = document.getElementById('dest');
-    const kondisiEl = document.getElementById('kondisi');
-    const infoEl = document.getElementById('info');
-    let pickMode = false;
-    let startMarker = null, destMarker = null, routeLine = null;
-    let reportLayer = L.layerGroup().addTo(map);
-    let cachedReports = [];
+const startEl = document.getElementById('start');
+const destEl = document.getElementById('dest');
+const startSugEl = document.getElementById('startSuggestions');
+const destSugEl = document.getElementById('destSuggestions');
+const kondisiEl = document.getElementById('kondisi');
+const infoEl = document.getElementById('info');
+const navBannerEl = document.getElementById('navBanner');
+const stepsBoxEl = document.getElementById('stepsBox');
 
-    function isFirebaseConfigured() {
-      return FIREBASE_DB_URL.startsWith('https://') && !FIREBASE_DB_URL.includes('GANTI_DENGAN');
-    }
+let pickMode = false;
+let navActive = false;
+let watchId = null;
+let startCoords = null;
+let destCoords = null;
+let startMarker = null, destMarker = null, routeLine = null, userMarker = null;
+let reportLayer = L.layerGroup().addTo(map);
+let cachedReports = [];
+let gmapInstance = null, gmapDirectionsService = null, gmapDirectionsRenderer = null, googlePlacesService = null, googleAutocompleteService = null;
 
-    function renderReports(list) {
-      reportLayer.clearLayers();
-      const fourHoursAgo = Date.now() - 4 * 60 * 60 * 1000;
-      cachedReports = list.filter(item => !item.time || item.time >= fourHoursAgo);
-      cachedReports.forEach(item => {
-        const waktu = item.time ? new Date(item.time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '';
-        L.circleMarker([item.lat, item.lng], {
-          radius: 8,
-          color: '#991b1b',
-          fillColor: '#ef4444',
-          fillOpacity: 0.85
-        }).addTo(reportLayer).bindPopup(`<b>${item.kondisi}</b><br>Pukul ${waktu}<br>${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`);
-      });
-    }
+function hasGoogleMapsKey() {
+  return GOOGLE_MAPS_API_KEY && !GOOGLE_MAPS_API_KEY.startsWith('GANTI_DENGAN');
+}
 
-    async function loadReports() {
-      if (isFirebaseConfigured()) {
-        try {
-          const res = await fetch(`${FIREBASE_DB_URL}/reports.json`);
-          const data = await res.json();
-          const list = data ? Object.values(data) : [];
-          localStorage.setItem('lancardrive_reports', JSON.stringify(list));
-          renderReports(list);
-          return;
-        } catch (_) {}
-      }
-      const local = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
-      renderReports(local);
-    }
+function parseLatLng(text) {
+  const m = (text || '').trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+}
 
-    async function saveReport(item) {
-      const local = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
-      local.push(item);
-      localStorage.setItem('lancardrive_reports', JSON.stringify(local));
+function distanceMeters(a, b) {
+  const toRad = x => (x * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(b[0] - a[0]);
+  const dLng = toRad(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
 
-      if (isFirebaseConfigured()) {
-        await fetch(`${FIREBASE_DB_URL}/reports.json`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(item)
-        });
-      }
-    }
+function countNearReports(latlngs, reports, radiusM = 180) {
+  let hits = 0;
+  for (const rep of reports) {
+    if (latlngs.some(pt => distanceMeters(pt, [rep.lat, rep.lng]) <= radiusM)) hits++;
+  }
+  return hits;
+}
 
-    function distanceMeters(a, b) {
-      const toRad = x => (x * Math.PI) / 180;
-      const R = 6371000;
-      const dLat = toRad(b[0] - a[0]);
-      const dLng = toRad(b[1] - a[1]);
-      const h = Math.sin(dLat / 2) ** 2 +
-        Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLng / 2) ** 2;
-      return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-    }
+function renderReports(list) {
+  reportLayer.clearLayers();
+  const fourHoursAgo = Date.now() - 4 * 60 * 60 * 1000;
+  cachedReports = list.filter(item => !item.time || item.time >= fourHoursAgo);
+  cachedReports.forEach(item => {
+    const waktu = item.time ? new Date(item.time).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }) : '';
+    L.circleMarker([item.lat, item.lng], {
+      radius: 8,
+      color: '#991b1b',
+      fillColor: '#ef4444',
+      fillOpacity: 0.85
+    }).addTo(reportLayer).bindPopup(`<b>${item.kondisi}</b><br>Pukul ${waktu}<br>${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`);
+  });
+}
 
-    function countNearReports(latlngs, reports, radiusM = 180) {
-      let hits = 0;
-      for (const rep of reports) {
-        if (latlngs.some(pt => distanceMeters(pt, [rep.lat, rep.lng]) <= radiusM)) hits++;
-      }
-      return hits;
-    }
-
-    function parseLatLng(text) {
-      const m = text.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
-      return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
-    }
-
-    async function geocode(query) {
-      const coords = parseLatLng(query);
-      if (coords) return coords;
-      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+async function loadReports() {
+  if (FIREBASE_DB_URL.startsWith('https://') && !FIREBASE_DB_URL.includes('GANTI_DENGAN')) {
+    try {
+      const res = await fetch(`${FIREBASE_DB_URL}/reports.json`);
       const data = await res.json();
-      if (!data.length) throw new Error('Lokasi tidak ditemukan');
-      return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
-    }
+      const list = data ? Object.values(data) : [];
+      localStorage.setItem('lancardrive_reports', JSON.stringify(list));
+      renderReports(list);
+      return;
+    } catch (_) {}
+  }
+  const local = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
+  renderReports(local);
+}
 
-    document.getElementById('btnGps').onclick = () => {
-      if (!navigator.geolocation) return (infoEl.textContent = 'GPS tidak didukung.');
-      infoEl.textContent = 'Mengambil lokasi GPS...';
-      navigator.geolocation.getCurrentPosition(
-        p => {
-          startEl.value = `${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`;
-          infoEl.textContent = 'Lokasi GPS terpasang.';
-          drawRoute().catch(() => {});
-        },
-        e => (infoEl.textContent = 'Gagal GPS: ' + e.message)
-      );
-    };
-
-    document.getElementById('btnPick').onclick = () => {
-      pickMode = true;
-      infoEl.textContent = 'Ketuk titik di peta untuk memilih Titik Awal.';
-    };
-
-    map.on('click', e => {
-      if (!pickMode) return;
-      startEl.value = `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
-      pickMode = false;
-      infoEl.textContent = 'Titik Awal dipilih dari peta.';
-      drawRoute().catch(() => {});
+async function saveReport(item) {
+  const local = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
+  local.push(item);
+  localStorage.setItem('lancardrive_reports', JSON.stringify(local));
+  if (FIREBASE_DB_URL.startsWith('https://') && !FIREBASE_DB_URL.includes('GANTI_DENGAN')) {
+    await fetch(`${FIREBASE_DB_URL}/reports.json`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(item)
     });
+  }
+}
 
-    document.getElementById('btnLapor').onclick = async () => {
-      try {
-        const coords = parseLatLng(startEl.value) || await geocode(startEl.value);
-        const item = { lat: coords[0], lng: coords[1], kondisi: kondisiEl.value, time: Date.now() };
-        await saveReport(item);
-        await loadReports();
-        infoEl.textContent = `Laporan "${item.kondisi}" terkirim.`;
-        drawRoute().catch(() => {});
-      } catch (err) {
-        infoEl.textContent = 'Gagal kirim titik: ' + err.message;
-      }
+function showSuggestions(container, items, onPick) {
+  container.innerHTML = '';
+  if (!items.length) {
+    container.style.display = 'none';
+    return;
+  }
+  items.forEach(item => {
+    const div = document.createElement('div');
+    div.className = 'suggestion-item';
+    div.textContent = item.label;
+    div.onclick = () => {
+      onPick(item);
+      container.style.display = 'none';
     };
+    container.appendChild(div);
+  });
+  container.style.display = 'block';
+}
 
-    document.getElementById('btnSync').onclick = async () => {
-      infoEl.textContent = 'Memuat data kondisi jalan terbaru...';
-      await loadReports();
-      infoEl.textContent = `Tersinkron (${cachedReports.length} laporan aktif dalam 4 jam terakhir).`;
-    };
+async function searchPlaces(query, targetType) {
+  const q = (query || '').trim();
+  if (q.length < 2) return [];
 
-    async function drawRoute() {
-      infoEl.textContent = 'Menghitung rute terbaik...';
-      const a = await geocode(startEl.value);
-      const b = await geocode(destEl.value);
-
-      if (startMarker) map.removeLayer(startMarker);
-      if (destMarker) map.removeLayer(destMarker);
-      if (routeLine) map.removeLayer(routeLine);
-
-      startMarker = L.marker(a).addTo(map).bindPopup('Titik Awal');
-      destMarker = L.marker(b).addTo(map).bindPopup('Tujuan');
-
-      const url = `https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&alternatives=true&geometries=geojson`;
-      const res = await fetch(url);
-      const json = await res.json();
-
-      if (json.routes && json.routes.length) {
-        const scored = json.routes.map(r => {
-          const latlngs = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-          const hits = countNearReports(latlngs, cachedReports);
-          const penaltySeconds = hits * 180;
-          return { r, latlngs, hits, score: r.duration + penaltySeconds };
-        }).sort((x, y) => x.score - y.score);
-
-        const best = scored[0];
-        routeLine = L.polyline(best.latlngs, { color: '#2563eb', weight: 6 }).addTo(map);
-        map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
-        const km = (best.r.distance / 1000).toFixed(1);
-        const mins = Math.max(1, Math.round(best.r.duration / 60));
-        infoEl.textContent = `Rute: ${km} km • ±${mins} menit • Hambatan di rute: ${best.hits}`;
-      } else {
-        routeLine = L.polyline([a, b], { color: '#2563eb', weight: 5, dashArray: '6,6' }).addTo(map);
-        map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
-        infoEl.textContent = 'Menampilkan garis penghubung.';
-      }
+  if (hasGoogleMapsKey() && window.google && window.google.maps && window.google.maps.places) {
+    if (!googleAutocompleteService) {
+      googleAutocompleteService = new google.maps.places.AutocompleteService();
     }
+    if (!googlePlacesService) {
+      googlePlacesService = new google.maps.places.PlacesService(document.createElement('div'));
+    }
+    return new Promise(resolve => {
+      googleAutocompleteService.getPlacePredictions(
+        { input: q, componentRestrictions: { country: 'id' }, language: 'id' },
+        (preds, status) => {
+          if (status !== google.maps.places.PlacesServiceStatus.OK || !preds) {
+            resolve([]);
+            return;
+          }
+          resolve(preds.slice(0, 5).map(p => ({
+            label: p.description,
+            placeId: p.place_id,
+            resolveCoords: () => new Promise((resCoords, rejCoords) => {
+              googlePlacesService.getDetails(
+                { placeId: p.place_id, fields: ['geometry', 'formatted_address', 'name'] },
+                (place, st) => {
+                  if (st === google.maps.places.PlacesServiceStatus.OK && place && place.geometry && place.geometry.location) {
+                    resCoords({
+                      coords: [place.geometry.location.lat(), place.geometry.location.lng()],
+                      label: place.formatted_address || place.name || p.description
+                    });
+                  } else {
+                    rejCoords(new Error('Detail lokasi Google Maps gagal diambil.'));
+                  }
+                }
+              );
+            })
+          })));
+        }
+      );
+    });
+  }
 
-    document.getElementById('btnRoute').onclick = () => {
-      drawRoute().catch(err => (infoEl.textContent = err.message));
-    };
+  const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=id&accept-language=id&q=${encodeURIComponent(q)}`;
+  const res = await fetch(url);
+  if (!res.ok) return [];
+  const data = await res.json();
+  return (data || []).map(d => ({
+    label: d.display_name,
+    resolveCoords: async () => ({
+      coords: [parseFloat(d.lat), parseFloat(d.lon)],
+      label: d.display_name
+    })
+  }));
+}
 
-    (async () => {
-      await loadReports();
-      drawRoute().catch(() => {});
-    })();
-  </script>
+function attachAutocomplete(inputEl, sugEl, targetType) {
+  let timer = null;
+  inputEl.addEventListener('input', () => {
+    if (targetType === 'start') startCoords = null;
+    if (targetType === 'dest') destCoords = null;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const items = await searchPlaces(inputEl.value, targetType);
+      showSuggestions(sugEl, items, async picked => {
+        inputEl.value = picked.label;
+        const detail = await picked.resolveCoords();
+        if (targetType === 'start') startCoords = detail.coords;
+        if (targetType === 'dest') destCoords = detail.coords;
+        infoEl.textContent = `Lokasi terpilih: ${detail.label}`;
+      });
+    }, 300);
+  });
+
+  document.addEventListener('click', e => {
+    if (!e.target.closest('.input-wrap')) {
+      sugEl.style.display = 'none';
+    }
+  });
+}
+
+attachAutocomplete(startEl, startSugEl, 'start');
+attachAutocomplete(destEl, destSugEl, 'dest');
+
+async function resolveInputCoords(inputEl, cached, labelName) {
+  if (cached) return cached;
+  const raw = (inputEl.value || '').trim();
+  if (!raw) throw new Error(`Isi ${labelName} terlebih dahulu.`);
+  const direct = parseLatLng(raw);
+  if (direct) return direct;
+  const matches = await searchPlaces(raw, labelName);
+  if (!matches.length) throw new Error(`Lokasi "${raw}" tidak ditemukan.`);
+  const detail = await matches[0].resolveCoords();
+  inputEl.value = detail.label;
+  return detail.coords;
+}
+
+function renderSteps(steps) {
+  if (!steps || !steps.length) {
+    stepsBoxEl.style.display = 'none';
+    stepsBoxEl.innerHTML = '';
+    return;
+  }
+  stepsBoxEl.style.display = 'block';
+  stepsBoxEl.innerHTML = steps.map((s, idx) => {
+    const distKm = s.distance >= 1000 ? `${(s.distance / 1000).toFixed(1)} km` : `${Math.round(s.distance)} m`;
+    return `<div class="step-row"><b>${idx + 1}.</b> ${s.instruction} <span style="color:#94a3b8;">(${distKm})</span></div>`;
+  }).join('');
+}
+
+function formatInstruction(step) {
+  const type = step.maneuver?.type || '';
+  const mod = step.maneuver?.modifier || '';
+  const road = step.name ? ` ke ${step.name}` : '';
+  if (type === 'arrive') return `Tiba di tujuan${road}`;
+  if (mod.includes('left')) return `Belok kiri${road}`;
+  if (mod.includes('right')) return `Belok kanan${road}`;
+  if (mod.includes('straight') || type === 'depart') return `Jalan lurus${road}`;
+  return `Lanjutkan perjalanan${road}`;
+}
+
+async function drawRoute() {
+  infoEl.textContent = 'Menghitung rute terbaik...';
+  startCoords = await resolveInputCoords(startEl, startCoords, 'Titik Awal');
+  destCoords = await resolveInputCoords(destEl, destCoords, 'Tujuan');
+
+  if (startMarker) map.removeLayer(startMarker);
+  if (destMarker) map.removeLayer(destMarker);
+  if (routeLine) map.removeLayer(routeLine);
+
+  startMarker = L.marker(startCoords).addTo(map).bindPopup('Titik Awal');
+  destMarker = L.marker(destCoords).addTo(map).bindPopup('Tujuan');
+
+  const url = `https://router.project-osrm.org/route/v1/driving/${startCoords[1]},${startCoords[0]};${destCoords[1]},${destCoords[0]}?overview=full&alternatives=true&steps=true&geometries=geojson`;
+  const res = await fetch(url);
+  const json = await res.json();
+
+  if (json.routes && json.routes.length) {
+    const scored = json.routes.map(r => {
+      const latlngs = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+      const hits = countNearReports(latlngs, cachedReports);
+      const penaltySeconds = hits * 180;
+      return { r, latlngs, hits, score: r.duration + penaltySeconds };
+    }).sort((x, y) => x.score - y.score);
+
+    const best = scored[0];
+    routeLine = L.polyline(best.latlngs, { color: '#2563eb', weight: 6 }).addTo(map);
+    map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+
+    const rawSteps = best.r.legs?.[0]?.steps || [];
+    renderSteps(rawSteps.map(st => ({
+      instruction: formatInstruction(st),
+      distance: st.distance || 0
+    })));
+
+    const km = (best.r.distance / 1000).toFixed(1);
+    const mins = Math.max(1, Math.round(best.r.duration / 60));
+    infoEl.textContent = `Rute: ${km} km • ±${mins} menit • Hambatan di rute: ${best.hits}`;
+  } else {
+    routeLine = L.polyline([startCoords, destCoords], { color: '#2563eb', weight: 5, dashArray: '6,6' }).addTo(map);
+    map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+    renderSteps([]);
+    infoEl.textContent = 'Menampilkan garis penghubung.';
+  }
+}
+
+function updateUserPositionMarker(lat, lng, heading) {
+  if (!userMarker) {
+    userMarker = L.circleMarker([lat, lng], {
+      radius: 9,
+      color: '#ffffff',
+      weight: 2,
+      fillColor: '#22c55e',
+      fillOpacity: 1
+    }).addTo(map).bindPopup('Posisi Anda');
+  } else {
+    userMarker.setLatLng([lat, lng]);
+  }
+  if (navActive) {
+    map.setView([lat, lng], 16);
+    const sisaM = destCoords ? Math.round(distanceMeters([lat, lng], destCoords)) : null;
+    const sisaText = sisaM !== null ? (sisaM >= 1000 ? `${(sisaM / 1000).toFixed(1)} km` : `${sisaM} m`) : '-';
+    const arahText = typeof heading === 'number' && !Number.isNaN(heading) ? ` • Arah ${Math.round(heading)}°` : '';
+    navBannerEl.style.display = 'block';
+    navBannerEl.textContent = `Navigasi Aktif • Jarak ke tujuan: ${sisaText}${arahText}`;
+  }
+}
+
+document.getElementById('btnNav').onclick = async () => {
+  const btn = document.getElementById('btnNav');
+  if (!navActive) {
+    try {
+      await drawRoute();
+      if (!navigator.geolocation) {
+        infoEl.textContent = 'Geolocation tidak didukung di perangkat ini.';
+        return;
+      }
+      navActive = true;
+      btn.textContent = 'Hentikan Navigasi';
+      btn.classList.remove('nav-active');
+      btn.classList.add('warn');
+      watchId = navigator.geolocation.watchPosition(
+        pos => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          startCoords = [lat, lng];
+          startEl.value = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+          updateUserPositionMarker(lat, lng, pos.coords.heading);
+        },
+        err => {
+          infoEl.textContent = 'Gagal melacak posisi navigasi: ' + err.message;
+        },
+        { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
+      );
+    } catch (err) {
+      infoEl.textContent = err.message;
+    }
+  } else {
+    navActive = false;
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    btn.textContent = 'Mulai Navigasi';
+    btn.classList.remove('warn');
+    btn.classList.add('nav-active');
+    navBannerEl.style.display = 'none';
+    infoEl.textContent = 'Navigasi dihentikan.';
+  }
+};
+
+document.getElementById('btnOpenGmaps').onclick = async () => {
+  try {
+    const s = await resolveInputCoords(startEl, startCoords, 'Titik Awal');
+    const d = await resolveInputCoords(destEl, destCoords, 'Tujuan');
+    const url = `https://www.google.com/maps/dir/?api=1&origin=${s[0]},${s[1]}&destination=${d[0]},${d[1]}&travelmode=driving`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  } catch (err) {
+    infoEl.textContent = err.message;
+  }
+};
+
+document.getElementById('btnGps').onclick = () => {
+  if (!navigator.geolocation) return (infoEl.textContent = 'GPS tidak didukung.');
+  infoEl.textContent = 'Mengambil lokasi GPS...';
+  navigator.geolocation.getCurrentPosition(
+    p => {
+      const coords = [p.coords.latitude, p.coords.longitude];
+      startCoords = coords;
+      startEl.value = `${coords[0].toFixed(6)}, ${coords[1].toFixed(6)}`;
+      updateUserPositionMarker(coords[0], coords[1], p.coords.heading);
+      map.setView(coords, 15);
+      infoEl.textContent = 'Lokasi GPS terpasang.';
+    },
+    e => (infoEl.textContent = 'Gagal GPS: ' + e.message),
+    { enableHighAccuracy: true }
+  );
+};
+
+document.getElementById('btnPick').onclick = () => {
+  pickMode = true;
+  infoEl.textContent = 'Ketuk titik di peta untuk memilih Titik Awal.';
+};
+
+map.on('click', e => {
+  if (!pickMode) return;
+  startCoords = [e.latlng.lat, e.latlng.lng];
+  startEl.value = `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+  pickMode = false;
+  infoEl.textContent = 'Titik Awal dipilih dari peta.';
+});
+
+document.getElementById('btnLapor').onclick = async () => {
+  try {
+    const coords = await resolveInputCoords(startEl, startCoords, 'Titik Awal');
+    const item = { lat: coords[0], lng: coords[1], kondisi: kondisiEl.value, time: Date.now() };
+    await saveReport(item);
+    await loadReports();
+    infoEl.textContent = `Laporan "${item.kondisi}" terkirim.`;
+  } catch (err) {
+    infoEl.textContent = 'Gagal kirim titik: ' + err.message;
+  }
+};
+
+document.getElementById('btnSync').onclick = async () => {
+  infoEl.textContent = 'Memuat data kondisi jalan terbaru...';
+  await loadReports();
+  infoEl.textContent = `Tersinkron (${cachedReports.length} laporan aktif dalam 4 jam terakhir).`;
+};
+
+document.getElementById('btnRoute').onclick = () => {
+  drawRoute().catch(err => (infoEl.textContent = err.message));
+};
+
+if (hasGoogleMapsKey()) {
+  const gScript = document.createElement('script');
+  gScript.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(GOOGLE_MAPS_API_KEY)}&libraries=places&language=id`;
+  gScript.async = true;
+  gScript.defer = true;
+  document.head.appendChild(gScript);
+}
+
+(async () => {
+  await loadReports();
+})();
+</script>
 </body>
 </html>
