@@ -1,0 +1,127 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LancarDrive</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
+    body { display: flex; flex-direction: column; height: 100dvh; }
+    #panel { padding: 10px; background: #0f172a; color: #fff; display: grid; gap: 8px; z-index: 1000; }
+    .row { display: flex; gap: 6px; }
+    input { flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 13px; }
+    button { padding: 8px 12px; border-radius: 6px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; }
+    button.alt { background: #334155; }
+    #info { font-size: 12px; color: #93c5fd; }
+    #map { flex: 1; width: 100%; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <div class="row">
+      <input id="start" type="text" placeholder="Titik Awal (lat,lng atau klik GPS/Peta)" value="-7.7956,110.3695" />
+      <button id="btnGps" class="alt" type="button">GPS</button>
+      <button id="btnPick" class="alt" type="button">Klik Peta</button>
+    </div>
+    <div class="row">
+      <input id="dest" type="text" placeholder="Tujuan (misal: -7.8332,110.3831 atau nama tempat)" value="-7.8332,110.3831" />
+      <button id="btnRoute" type="button">Cari Rute</button>
+    </div>
+    <div id="info">Siap. Klik "GPS", "Klik Peta" untuk set Titik Awal, lalu tekan "Cari Rute".</div>
+  </div>
+  <div id="map"></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const map = L.map('map').setView([-7.7956, 110.3695], 12);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap'
+    }).addTo(map);
+
+    const startEl = document.getElementById('start');
+    const destEl = document.getElementById('dest');
+    const infoEl = document.getElementById('info');
+    let pickMode = false;
+    let startMarker = null, destMarker = null, routeLine = null;
+
+    function parseLatLng(text) {
+      const m = text.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+      return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+    }
+
+    async function geocode(query) {
+      const coords = parseLatLng(query);
+      if (coords) return coords;
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+      const data = await res.json();
+      if (!data.length) throw new Error('Lokasi tidak ditemukan');
+      return [parseFloat(data[0].lat), parseFloat(data[0].lon)];
+    }
+
+    document.getElementById('btnGps').onclick = () => {
+      if (!navigator.geolocation) return (infoEl.textContent = 'GPS tidak didukung.');
+      infoEl.textContent = 'Mengambil lokasi GPS...';
+      navigator.geolocation.getCurrentPosition(
+        p => {
+          startEl.value = `${p.coords.latitude.toFixed(6)}, ${p.coords.longitude.toFixed(6)}`;
+          infoEl.textContent = 'Lokasi GPS terpasang.';
+          drawRoute().catch(() => {});
+        },
+        e => (infoEl.textContent = 'Gagal GPS: ' + e.message)
+      );
+    };
+
+    document.getElementById('btnPick').onclick = () => {
+      pickMode = true;
+      infoEl.textContent = 'Ketuk sembarang titik di peta untuk menetapkan Titik Awal.';
+    };
+
+    map.on('click', e => {
+      if (!pickMode) return;
+      startEl.value = `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+      pickMode = false;
+      infoEl.textContent = 'Titik Awal dipilih dari peta.';
+      drawRoute().catch(() => {});
+    });
+
+    async function drawRoute() {
+      infoEl.textContent = 'Menghitung rute tercepat...';
+      const a = await geocode(startEl.value);
+      const b = await geocode(destEl.value);
+
+      if (startMarker) map.removeLayer(startMarker);
+      if (destMarker) map.removeLayer(destMarker);
+      if (routeLine) map.removeLayer(routeLine);
+
+      startMarker = L.marker(a).addTo(map).bindPopup('Titik Awal');
+      destMarker = L.marker(b).addTo(map).bindPopup('Tujuan');
+
+      const url = `https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`;
+      const res = await fetch(url);
+      const json = await res.json();
+
+      if (json.routes && json.routes[0]) {
+        const r = json.routes[0];
+        const latlngs = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+        routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 6 }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+        const km = (r.distance / 1000).toFixed(1);
+        const mins = Math.max(1, Math.round(r.duration / 60));
+        infoEl.textContent = `Rute tercepat: ${km} km • ±${mins} menit`;
+      } else {
+        routeLine = L.polyline([a, b], { color: '#2563eb', weight: 5, dashArray: '6,6' }).addTo(map);
+        map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
+        infoEl.textContent = 'Menampilkan garis penghubung (OSRM tidak mengembalikan rute).';
+      }
+    }
+
+    document.getElementById('btnRoute').onclick = () => {
+      drawRoute().catch(err => (infoEl.textContent = err.message));
+    };
+
+    drawRoute().catch(() => {});
+  </script>
+</body>
+</html>
