@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.sultanfixrs_stack.twa",
+        "sha256_cert_fingerprints": ["8D:94:28:65:35:F7:F4:86:2F:6C:4D:B8:C6:C6:37:99:28:15:B1:11:64:2D:D6:E5:4A:0A:ED:69:83:B7:7F:67"]
+      }
+    }]
