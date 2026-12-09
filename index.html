@@ -3,16 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LancarDrive</title>
+  <title>LancarDrive — Rute & Info Jalan</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, sans-serif; }
     body { display: flex; flex-direction: column; height: 100dvh; }
     #panel { padding: 10px; background: #0f172a; color: #fff; display: grid; gap: 8px; z-index: 1000; }
-    .row { display: flex; gap: 6px; }
-    input { flex: 1; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 13px; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; }
+    input, select { flex: 1; min-width: 140px; padding: 8px 10px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #fff; font-size: 13px; }
     button { padding: 8px 12px; border-radius: 6px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer; font-size: 13px; }
     button.alt { background: #334155; }
+    button.warn { background: #dc2626; }
     #info { font-size: 12px; color: #93c5fd; }
     #map { flex: 1; width: 100%; }
   </style>
@@ -20,15 +21,24 @@
 <body>
   <div id="panel">
     <div class="row">
-      <input id="start" type="text" placeholder="Titik Awal (lat,lng atau klik GPS/Peta)" value="-7.7956,110.3695" />
+      <input id="start" type="text" placeholder="Titik Awal (lat,lng atau nama)" value="-7.7956,110.3695" />
       <button id="btnGps" class="alt" type="button">GPS</button>
-      <button id="btnPick" class="alt" type="button">Klik Peta</button>
+      <button id="btnPick" class="alt" type="button">Pilih di Peta</button>
     </div>
     <div class="row">
-      <input id="dest" type="text" placeholder="Tujuan (misal: -7.8332,110.3831 atau nama tempat)" value="-7.8332,110.3831" />
+      <input id="dest" type="text" placeholder="Tujuan (misal: Terminal Giwangan)" value="-7.8332,110.3831" />
       <button id="btnRoute" type="button">Cari Rute</button>
     </div>
-    <div id="info">Siap. Klik "GPS", "Klik Peta" untuk set Titik Awal, lalu tekan "Cari Rute".</div>
+    <div class="row">
+      <select id="kondisi">
+        <option value="Macet">Lapor: Macet</option>
+        <option value="Banjir">Lapor: Banjir</option>
+        <option value="Perbaikan Jalan">Lapor: Perbaikan Jalan</option>
+        <option value="Kecelakaan">Lapor: Kecelakaan</option>
+      </select>
+      <button id="btnLapor" class="warn" type="button">Kirim Titik Kondisi</button>
+    </div>
+    <div id="info">Siap digunakan.</div>
   </div>
   <div id="map"></div>
 
@@ -42,9 +52,30 @@
 
     const startEl = document.getElementById('start');
     const destEl = document.getElementById('dest');
+    const kondisiEl = document.getElementById('kondisi');
     const infoEl = document.getElementById('info');
     let pickMode = false;
     let startMarker = null, destMarker = null, routeLine = null;
+    const reportMarkers = [];
+
+    function saveReports(list) {
+      localStorage.setItem('lancardrive_reports', JSON.stringify(list));
+    }
+
+    function loadReports() {
+      const list = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
+      list.forEach(item => addReportMarker(item));
+    }
+
+    function addReportMarker(item) {
+      const m = L.circleMarker([item.lat, item.lng], {
+        radius: 8,
+        color: '#991b1b',
+        fillColor: '#ef4444',
+        fillOpacity: 0.85
+      }).addTo(map).bindPopup(`<b>${item.kondisi}</b><br>${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`);
+      reportMarkers.push(m);
+    }
 
     function parseLatLng(text) {
       const m = text.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
@@ -75,7 +106,7 @@
 
     document.getElementById('btnPick').onclick = () => {
       pickMode = true;
-      infoEl.textContent = 'Ketuk sembarang titik di peta untuk menetapkan Titik Awal.';
+      infoEl.textContent = 'Ketuk titik di peta untuk memilih Titik Awal.';
     };
 
     map.on('click', e => {
@@ -86,8 +117,22 @@
       drawRoute().catch(() => {});
     });
 
+    document.getElementById('btnLapor').onclick = async () => {
+      try {
+        const coords = parseLatLng(startEl.value) || await geocode(startEl.value);
+        const item = { lat: coords[0], lng: coords[1], kondisi: kondisiEl.value, time: Date.now() };
+        const list = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
+        list.push(item);
+        saveReports(list);
+        addReportMarker(item);
+        infoEl.textContent = `Titik kondisi "${item.kondisi}" tersimpan di peta.`;
+      } catch (err) {
+        infoEl.textContent = 'Gagal kirim titik: ' + err.message;
+      }
+    };
+
     async function drawRoute() {
-      infoEl.textContent = 'Menghitung rute tercepat...';
+      infoEl.textContent = 'Menghitung rute...';
       const a = await geocode(startEl.value);
       const b = await geocode(destEl.value);
 
@@ -109,11 +154,11 @@
         map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
         const km = (r.distance / 1000).toFixed(1);
         const mins = Math.max(1, Math.round(r.duration / 60));
-        infoEl.textContent = `Rute tercepat: ${km} km • ±${mins} menit`;
+        infoEl.textContent = `Rute: ${km} km • ±${mins} menit`;
       } else {
         routeLine = L.polyline([a, b], { color: '#2563eb', weight: 5, dashArray: '6,6' }).addTo(map);
         map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
-        infoEl.textContent = 'Menampilkan garis penghubung (OSRM tidak mengembalikan rute).';
+        infoEl.textContent = 'Menampilkan garis penghubung.';
       }
     }
 
@@ -121,6 +166,7 @@
       drawRoute().catch(err => (infoEl.textContent = err.message));
     };
 
+    loadReports();
     drawRoute().catch(() => {});
   </script>
 </body>
