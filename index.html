@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="manifest" href="./manifest.json" />
   <title>LancarDrive — Rute & Info Jalan</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
@@ -27,7 +29,7 @@
     </div>
     <div class="row">
       <input id="dest" type="text" placeholder="Tujuan (misal: Terminal Giwangan)" value="-7.8332,110.3831" />
-      <button id="btnRoute" type="button">Cari Rute</button>
+      <button id="btnRoute" type="button">Cari Rute Aman</button>
     </div>
     <div class="row">
       <select id="kondisi">
@@ -44,6 +46,10 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+    }
+
     const map = L.map('map').setView([-7.7956, 110.3695], 12);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
@@ -56,25 +62,41 @@
     const infoEl = document.getElementById('info');
     let pickMode = false;
     let startMarker = null, destMarker = null, routeLine = null;
-    const reportMarkers = [];
+
+    function getReports() {
+      return JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
+    }
 
     function saveReports(list) {
       localStorage.setItem('lancardrive_reports', JSON.stringify(list));
     }
 
-    function loadReports() {
-      const list = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
-      list.forEach(item => addReportMarker(item));
-    }
-
     function addReportMarker(item) {
-      const m = L.circleMarker([item.lat, item.lng], {
+      L.circleMarker([item.lat, item.lng], {
         radius: 8,
         color: '#991b1b',
         fillColor: '#ef4444',
         fillOpacity: 0.85
       }).addTo(map).bindPopup(`<b>${item.kondisi}</b><br>${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`);
-      reportMarkers.push(m);
+    }
+
+    function distanceMeters(a, b) {
+      const toRad = x => (x * Math.PI) / 180;
+      const R = 6371000;
+      const dLat = toRad(b[0] - a[0]);
+      const dLng = toRad(b[1] - a[1]);
+      const h = Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(a[0])) * Math.cos(toRad(b[0])) * Math.sin(dLng / 2) ** 2;
+      return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+    }
+
+    function countNearReports(latlngs, reports, radiusM = 180) {
+      let hits = 0;
+      for (const rep of reports) {
+        const near = latlngs.some(pt => distanceMeters(pt, [rep.lat, rep.lng]) <= radiusM);
+        if (near) hits++;
+      }
+      return hits;
     }
 
     function parseLatLng(text) {
@@ -121,18 +143,19 @@
       try {
         const coords = parseLatLng(startEl.value) || await geocode(startEl.value);
         const item = { lat: coords[0], lng: coords[1], kondisi: kondisiEl.value, time: Date.now() };
-        const list = JSON.parse(localStorage.getItem('lancardrive_reports') || '[]');
+        const list = getReports();
         list.push(item);
         saveReports(list);
         addReportMarker(item);
-        infoEl.textContent = `Titik kondisi "${item.kondisi}" tersimpan di peta.`;
+        infoEl.textContent = `Titik kondisi "${item.kondisi}" tersimpan.`;
+        drawRoute().catch(() => {});
       } catch (err) {
         infoEl.textContent = 'Gagal kirim titik: ' + err.message;
       }
     };
 
     async function drawRoute() {
-      infoEl.textContent = 'Menghitung rute...';
+      infoEl.textContent = 'Menghitung rute terbaik...';
       const a = await geocode(startEl.value);
       const b = await geocode(destEl.value);
 
@@ -143,18 +166,25 @@
       startMarker = L.marker(a).addTo(map).bindPopup('Titik Awal');
       destMarker = L.marker(b).addTo(map).bindPopup('Tujuan');
 
-      const url = `https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`;
+      const url = `https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&alternatives=true&geometries=geojson`;
       const res = await fetch(url);
       const json = await res.json();
+      const reports = getReports();
 
-      if (json.routes && json.routes[0]) {
-        const r = json.routes[0];
-        const latlngs = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
-        routeLine = L.polyline(latlngs, { color: '#2563eb', weight: 6 }).addTo(map);
+      if (json.routes && json.routes.length) {
+        const scored = json.routes.map(r => {
+          const latlngs = r.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+          const hits = countNearReports(latlngs, reports);
+          const penaltySeconds = hits * 180;
+          return { r, latlngs, hits, score: r.duration + penaltySeconds };
+        }).sort((x, y) => x.score - y.score);
+
+        const best = scored[0];
+        routeLine = L.polyline(best.latlngs, { color: '#2563eb', weight: 6 }).addTo(map);
         map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
-        const km = (r.distance / 1000).toFixed(1);
-        const mins = Math.max(1, Math.round(r.duration / 60));
-        infoEl.textContent = `Rute: ${km} km • ±${mins} menit`;
+        const km = (best.r.distance / 1000).toFixed(1);
+        const mins = Math.max(1, Math.round(best.r.duration / 60));
+        infoEl.textContent = `Rute: ${km} km • ±${mins} menit • Titik hambatan terdeteksi: ${best.hits}`;
       } else {
         routeLine = L.polyline([a, b], { color: '#2563eb', weight: 5, dashArray: '6,6' }).addTo(map);
         map.fitBounds(routeLine.getBounds(), { padding: [30, 30] });
@@ -166,7 +196,7 @@
       drawRoute().catch(err => (infoEl.textContent = err.message));
     };
 
-    loadReports();
+    getReports().forEach(addReportMarker);
     drawRoute().catch(() => {});
   </script>
 </body>
